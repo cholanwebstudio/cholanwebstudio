@@ -50,31 +50,74 @@ const quantityField = document.querySelector('#flash-quantity');
 const receipt = document.querySelector('#receipt-items');
 const clearBill = document.querySelector('#clear-bill');
 const billStatus = document.querySelector('#bill-status');
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 });
+const discountField = document.querySelector('#discount-percent');
+const gstEnabled = document.querySelector('#gst-enabled');
+const gstRate = document.querySelector('#gst-rate');
+const previewReceipt = document.querySelector('#preview-receipt');
+const receiptDialog = document.querySelector('#receipt-preview');
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money = paise => currency.format(paise / 100);
 document.querySelector('.flash-demo').hidden = false;
 
-function renderBill(message) {
+// Round each adjustment to paise. GST is calculated after the discount.
+function calculateDemoBill(subtotal, discountPercent, taxRate) {
+  if (!Number.isSafeInteger(subtotal) || subtotal < 0 ||
+      !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent > 100 ||
+      ![0, 5, 18].includes(taxRate)) throw new RangeError('Invalid bill adjustment');
+  const discountBasisPoints = Math.round(discountPercent * 100);
+  const discount = Math.round(subtotal * discountBasisPoints / 10000);
+  const taxable = subtotal - discount;
+  const gst = Math.round(taxable * taxRate / 100);
+  return { subtotal, discount, taxable, gst, total: taxable + gst };
+}
+function billSummary() {
+  if (!discountField.checkValidity() || !Number.isFinite(Number(discountField.value))) return null;
+  const discountPercent = Number(discountField.value);
+  const rate = gstEnabled.checked ? Number(gstRate.value) : 0;
+  let subtotal = 0;
+  for (const [sku, quantity] of bill) subtotal += catalogue.get(sku).price * 100 * quantity;
+  return { ...calculateDemoBill(subtotal, discountPercent, rate), discountPercent, rate };
+}
+function renderBill(message = 'Bill updated.') {
   receipt.replaceChildren();
-  let total = 0;
   for (const [sku, quantity] of bill) {
     const product = catalogue.get(sku);
-    const amount = product.price * quantity;
-    total += amount;
     const row = document.createElement('li');
-    const label = document.createElement('span');
+    const description = document.createElement('div');
+    const name = document.createElement('strong');
+    const detail = document.createElement('span');
     const value = document.createElement('strong');
-    label.textContent = product.name + ' × ' + quantity;
-    value.textContent = currency.format(amount);
-    row.append(label, value);
+    const remove = document.createElement('button');
+    name.textContent = product.name;
+    detail.textContent = quantity + ' × ' + money(product.price * 100);
+    description.append(name, detail);
+    value.textContent = money(product.price * 100 * quantity);
+    remove.type = 'button';
+    remove.className = 'remove-bill-item';
+    remove.dataset.remove = sku;
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Remove ' + product.name + ' from bill');
+    row.append(description, value, remove);
     receipt.append(row);
   }
+  gstRate.disabled = !gstEnabled.checked;
+  const totals = billSummary();
+  const valid = Boolean(totals);
+  document.querySelector('#discount-error').hidden = valid;
+  discountField.setAttribute('aria-invalid', String(!valid));
   document.querySelector('#receipt-empty').hidden = bill.size > 0;
-  document.querySelector('#receipt-total').textContent = currency.format(total);
+  const values = {
+    'bill-subtotal': totals?.subtotal, 'bill-discount': totals?.discount,
+    'bill-taxable': totals?.taxable, 'bill-gst': totals?.gst, 'receipt-total': totals?.total
+  };
+  for (const [id, value] of Object.entries(values)) document.getElementById(id).textContent = valid ? money(value) : '—';
+  document.querySelector('#discount-label').textContent = valid ? 'Discount (' + totals.discountPercent + '%)' : 'Discount';
+  document.querySelector('#gst-label').textContent = gstEnabled.checked ? 'GST (' + gstRate.value + '%)' : 'GST (not added)';
   clearBill.disabled = bill.size === 0;
-  billStatus.textContent = message + ' Total ' + currency.format(total) + '.';
+  previewReceipt.disabled = !valid || bill.size === 0;
+  billStatus.textContent = valid ? message + ' Total ' + money(totals.total) + '.' : 'Enter a discount from 0 to 100%.';
 }
-
-flashForm.addEventListener('submit', (event) => {
+flashForm.addEventListener('submit', event => {
   event.preventDefault();
   const sku = flashItem.value;
   const quantity = quantityField.valueAsNumber;
@@ -82,11 +125,49 @@ flashForm.addEventListener('submit', (event) => {
   bill.set(sku, (bill.get(sku) ?? 0) + quantity);
   renderBill('Item added.');
 });
+document.querySelector('#flash-adjustments').addEventListener('submit', event => event.preventDefault());
+document.querySelector('#flash-adjustments').addEventListener('input', () => renderBill());
+document.querySelector('#flash-adjustments').addEventListener('change', () => renderBill());
+receipt.addEventListener('click', event => {
+  const remove = event.target.closest('button[data-remove]');
+  if (!remove) return;
+  bill.delete(remove.dataset.remove);
+  renderBill('Item removed.');
+  flashItem.focus();
+});
 clearBill.addEventListener('click', () => {
   bill.clear();
   renderBill('Bill cleared.');
   flashItem.focus();
 });
+previewReceipt.addEventListener('click', () => {
+  const totals = billSummary();
+  if (!totals || bill.size === 0) return;
+  const rows = document.querySelector('#thermal-items');
+  rows.replaceChildren();
+  for (const [sku, quantity] of bill) {
+    const product = catalogue.get(sku);
+    const row = document.createElement('tr');
+    for (const text of [product.name, String(quantity), money(product.price * 100 * quantity)]) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      row.append(cell);
+    }
+    rows.append(row);
+  }
+  for (const key of ['subtotal', 'discount', 'taxable', 'gst', 'total']) {
+    document.getElementById('thermal-' + key).textContent = money(totals[key]);
+  }
+  document.querySelector('#thermal-discount-label').textContent = 'Discount (' + totals.discountPercent + '%)';
+  document.querySelector('#thermal-gst-label').textContent = totals.rate ? 'GST (' + totals.rate + '%)' : 'GST (not added)';
+  document.querySelector('#thermal-date').textContent = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date());
+  receiptDialog.showModal();
+});
+document.querySelector('#close-receipt').addEventListener('click', () => receiptDialog.close());
+document.querySelector('#print-receipt').addEventListener('click', () => {
+  if (receiptDialog.open) window.print();
+});
+renderBill();
 
 const brandVideo = document.querySelector('.hero-video');
 const filmFrame = document.querySelector('.film-frame');
@@ -247,6 +328,7 @@ enquiryForm.addEventListener('submit', event => {
   const message = [
     'Hi Cholan Web Studio, I have a project enquiry.',
     'Name: ' + fields.get('client').trim(),
+    fields.get('package') && 'Package: ' + fields.get('package'),
     fields.get('business').trim() && 'Business: ' + fields.get('business').trim(),
     'Service: ' + fields.get('service'),
     'Project details: ' + fields.get('details').trim()
@@ -256,3 +338,17 @@ enquiryForm.addEventListener('submit', event => {
   window.location.assign(destination.href);
 });
 enquiryForm.hidden = false;
+
+for (const link of document.querySelectorAll('[data-package]')) {
+  link.addEventListener('click', () => {
+    enquiryForm.elements.package.value = link.dataset.package;
+    enquiryForm.elements.service.value = link.dataset.service;
+    const interest = document.querySelector('#package-interest');
+    interest.textContent = 'Selected package: ' + link.dataset.package;
+    interest.hidden = false;
+    if (!enquiryForm.elements.details.value.trim()) {
+      enquiryForm.elements.details.value = 'I am interested in the ' + link.dataset.package + ' package.';
+    }
+  });
+}
+
