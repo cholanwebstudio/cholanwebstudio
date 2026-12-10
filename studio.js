@@ -97,11 +97,7 @@ function revealBrandFilm() {
 function showBrandPoster() {
   filmFrame.classList.remove('video-ready');
 }
-// Use the compact film when bandwidth information is limited or unavailable.
-function highBandwidth() {
-  const connection = navigator.connection;
-  return connection?.effectiveType === '4g' && connection.downlink >= 5 && !connection.saveData;
-}
+// Keep the uploaded 1080p film on every connection; use the poster while it loads.
 function configureBrandFilm() {
   showBrandPoster();
   brandVideo.muted = true;
@@ -110,9 +106,7 @@ function configureBrandFilm() {
     brandVideo.pause();
     return;
   }
-  const original = portraitFilm.matches ? brandVideo.dataset.mobileSrc : brandVideo.dataset.desktopSrc;
-  const compact = portraitFilm.matches ? 'assets/tiger-portrait-lite.mp4' : 'assets/tiger-landscape-lite.mp4';
-  const source = highBandwidth() ? original : compact;
+  const source = portraitFilm.matches ? brandVideo.dataset.mobileSrc : brandVideo.dataset.desktopSrc;
   if (brandVideo.getAttribute('src') !== source) {
     brandVideo.src = source;
     brandVideo.load();
