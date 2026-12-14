@@ -1,0 +1,2 @@
+# Harsha Tailoring
+Mobile-first source preview. Upload the assets folder from the supplied website ZIP into this folder (work-01.webp to work-24.webp, studio.mp4 and poster.webp). The downloadable package contains the full enhanced version with separate stylesheet and script; replace this folder with those files if preferred. This branch is not deployed and does not change the company main branch.
